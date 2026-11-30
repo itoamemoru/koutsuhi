@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var VERSION = "202611261656";
+  var VERSION = "202611301457";
   var $ = function (id) { return document.getElementById(id); };
   var TL = null, RES = null, DAYS = null, CUR = null, LASTFILE = null, KOKYU = {};
   var MODE_JA = { inpassengervehicle: "車", invehicle: "車", driving: "車", inbus: "バス", insubway: "地下鉄",
@@ -19,6 +19,51 @@
   function hhmm(t) { return (t.h < 10 ? "0" : "") + t.h + ":" + (t.mi < 10 ? "0" : "") + t.mi; }
   function ll(p) { return p[0].toFixed(6) + "," + p[1].toFixed(6); }
   $("ver").textContent = "v" + VERSION;
+
+
+  // ---- 作成時間の記録（位置情報は送らない。送るのは 所属・氏名・対象月・作成時間 だけ）
+  var LOG_URL = "https://script.google.com/macros/s/AKfycbzi_6QGv26V0anRfr3B5vMJmptzBna7Yp6fpUNhSb0e27ZeowPn89srdLApnfnnYZonjQ/exec";            // 会田のGoogleスプレッドシート（Apps Script）の受け口
+  var IDLE = 120 * 1000;                  // 2分以上操作がない時間は数えない
+  var timer = {
+    get: function () { try { return JSON.parse(localStorage.getItem("koutsuhi_timer") || "null"); } catch (e) { return null; } },
+    set: function (o) { try { localStorage.setItem("koutsuhi_timer", JSON.stringify(o)); } catch (e) {} }
+  };
+  (function () {
+    var t = timer.get(), now = Date.now();
+    if (!t || now - t.last > 7 * 86400000) timer.set({ start: now, last: now, active: 0 }); // 7日以上あいたら新しく数え直す
+  })();
+  function tick() {
+    var t = timer.get(), now = Date.now();
+    if (!t) t = { start: now, last: now, active: 0 };
+    var gap = now - t.last;
+    if (gap > 0 && gap <= IDLE) t.active += gap;
+    t.last = now; timer.set(t);
+  }
+  ["pointerdown", "keydown", "input", "change", "scroll"].forEach(function (ev) { document.addEventListener(ev, tick, { passive: true, capture: true }); });
+  function queue() { try { return JSON.parse(localStorage.getItem("koutsuhi_logq") || "[]"); } catch (e) { return []; } }
+  function setQueue(q) { try { localStorage.setItem("koutsuhi_logq", JSON.stringify(q.slice(-20))); } catch (e) {} }
+  function flush() {
+    if (LOG_URL.indexOf("https://script.google.com/") !== 0) return;
+    var q = queue(); if (!q.length || !navigator.onLine) return;
+    var item = q[0];
+    fetch(LOG_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(item) })
+      .then(function () { var r = queue().filter(function (x) { return x.id !== item.id; }); setQueue(r); if (r.length) flush(); })
+      .catch(function () {}); // 電波がなければ次に開いたとき送る
+  }
+  function logMade(kind, c) {
+    tick();
+    var t = timer.get() || { start: Date.now(), active: 0 }, now = Date.now();
+    var q = queue();
+    q.push({ id: now + "-" + Math.random().toString(36).slice(2, 8), at: new Date(now).toISOString(),
+             shozoku: c.shozoku, shimei: c.shimei, ym: CUR.y + "-" + String(CUR.m).padStart(2, "0"),
+             kind: kind === "pdf" ? "PDF" : "Excel", active: Math.round(t.active / 1000),
+             elapsed: Math.round((now - t.start) / 1000), ver: VERSION });
+    setQueue(q);
+    timer.set({ start: now, last: now, active: 0 });   // 次の申請は0から
+    flush();
+  }
+  window.addEventListener("online", flush);
+  setTimeout(flush, 3000);
 
   // ---- ホーム画面に追加
   var deferred = null;
@@ -211,6 +256,7 @@
       var type = kind === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
       var nm = CUR.m === 12 ? (CUR.y + 1) + "-01" : CUR.y + "-" + String(CUR.m + 1).padStart(2, "0");
       var s = store.get(); s.next = s.next || {}; s.next[nm] = r.lastOdo; store.set(s);
+      logMade(kind, c);
       var file = null;
       try { file = new File([r.bin], name, { type: type }); } catch (e) { file = null; }
       if (send && file && navigator.canShare && navigator.canShare({ files: [file] })) {
