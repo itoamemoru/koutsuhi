@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var VERSION = "202611301457";
+  var VERSION = "202612011653";
   var $ = function (id) { return document.getElementById(id); };
   var TL = null, RES = null, DAYS = null, CUR = null, LASTFILE = null, KOKYU = {};
   var MODE_JA = { inpassengervehicle: "車", invehicle: "車", driving: "車", inbus: "バス", insubway: "地下鉄",
